@@ -1,0 +1,76 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ main ]
+
+env:
+  IMAGE_NAME: myapp  # change if you want
+  REGISTRY: ghcr.io  # GitHub Container Registry
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.set-tag.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Set image tag
+        id: set-tag
+        run: |
+          echo "IMAGE_TAG=${GITHUB_SHA::8}" >> $GITHUB_ENV
+          echo "::set-output name=image_tag::${GITHUB_SHA::8}"
+
+  deploy-to-dev:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Build and push Docker image
+        run: |
+          docker build -t $REGISTRY/${{ github.repository }}/myapp:${{ needs.build-and-test.outputs.image_tag }} .
+          docker push $REGISTRY/${{ github.repository }}/myapp:${{ needs.build-and-test.outputs.image_tag }}
+
+      - name: Deploy to Dev (example)
+        run: |
+          docker pull $REGISTRY/${{ github.repository }}/myapp:${{ needs.build-and-test.outputs.image_tag }}
+          docker run -d --rm --name myapp-dev $REGISTRY/${{ github.repository }}/myapp:${{ needs.build-and-test.outputs.image_tag }}
+
+  deploy-to-staging:
+    needs: deploy-to-dev
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull image and deploy to staging
+        run: |
+          docker pull $REGISTRY/${{ github.repository }}/myapp:${{ needs.build-and-test.outputs.image_tag }}
+          docker run -d --rm --name myapp-staging $REGISTRY/${{ github.repository }}/myapp:${{ needs.build-and-test.outputs.image_tag }}
+
+  deploy-to-prod:
+    needs: deploy-to-staging
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull image and deploy to production
+        run: |
+          docker pull $REGISTRY/${{ github.repository }}/myapp:${{ needs.build-and-test.outputs.image_tag }}
+          docker run -d --rm --name myapp-prod $REGISTRY/${{ github.repository }}/myapp:${{ needs.build-and-test.outputs.image_tag }}
